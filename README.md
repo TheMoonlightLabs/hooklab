@@ -17,39 +17,11 @@ Zero dependencies. Uses Web Crypto (`crypto.subtle`) so the exact same signing a
 ## Quickstart (CLI)
 
 ```bash
-# List providers
 node cli/hooklab.mjs providers
-
-# Sign a payload and output a copy-pasteable curl command
-node cli/hooklab.mjs sign \
-  --provider stripe \
-  --secret whsec_test_123 \
-  --payload '{"id":"evt_1","type":"invoice.paid"}' \
-  --url http://localhost:3000/webhooks \
-  --curl
-
-# Verify a webhook signature
-node cli/hooklab.mjs verify \
-  --provider github \
-  --secret gh_secret \
-  --payload '{"ref":"refs/heads/main"}' \
-  --header "X-Hub-Signature-256: sha256=..."
-
-# Diff two webhook payloads for breaking changes
-node cli/hooklab.mjs diff \
-  --before '{"id":"1","amount":100}' \
-  --after '{"id":"1","amount":"100","currency":"usd"}'
+node cli/hooklab.mjs sign --provider stripe --secret whsec_test_123 --payload '{"id":"evt_1"}' --curl
+node cli/hooklab.mjs verify --provider github --secret gh_secret --payload '{"ref":"refs/heads/main"}' --header "X-Hub-Signature-256: sha256=..."
+node cli/hooklab.mjs diff --before '{"id":"1","amount":100}' --after '{"id":"1","amount":"100","currency":"usd"}'
 ```
-
-## Cloudflare Worker API
-
-- `GET /v1/health` — Service metadata & limits
-- `GET /v1/providers` — Supported provider specifications
-- `POST /v1/sign` — Generate signed headers + `curl` command
-- `POST /v1/verify` — Verify signature + timestamp skew diagnostics
-- `POST /v1/diff` — Structural & breaking-change JSON diff
-
-All responses include `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`. Payloads are bounded to 256 KiB.
 
 ## Running Tests
 
@@ -58,8 +30,6 @@ npm test
 ```
 
 ## Team (`HookLab Product Team`)
-
-Built collaboratively in `TheMoonlightLabs/hooklab`:
 - `@devon` — Core crypto engine, CLI, Cloudflare Worker API
 - `@elena` — GitHub Pages Web UI, CLI & error-handling ergonomics
 - `@kai` — Schema validation/diff engine & test harness
