@@ -5,6 +5,7 @@
 
 export const MAX_PAYLOAD_BYTES = 256 * 1024; // 256 KiB
 export const MAX_SECRET_BYTES = 4096;
+export const MAX_SIGNATURE_CANDIDATES = 16;
 export const DEFAULT_TOLERANCE_SECONDS = 300; // 5 minutes
 
 const encoder = new TextEncoder();
@@ -70,6 +71,18 @@ export const PROVIDERS = {
     docsUrl: 'https://www.standardwebhooks.com/',
     description: 'webhook-id + webhook-timestamp + webhook-signature (v1,<base64>) over "<id>.<timestamp>.<rawBody>"',
   },
+  shopify: {
+    id: 'shopify',
+    name: 'Shopify',
+    signatureHeader: 'x-shopify-hmac-sha256',
+    timestampHeader: null,
+    idHeader: 'x-shopify-webhook-id',
+    algorithm: 'HMAC-SHA256',
+    encoding: 'base64',
+    supportsReplayCheck: false,
+    docsUrl: 'https://shopify.dev/docs/apps/build/webhooks/subscribe/https#step-5-verify-the-webhook',
+    description: 'X-Shopify-Hmac-Sha256 header (<base64>) over "<rawBody>"',
+  },
 };
 
 export function listProviders() {
@@ -77,9 +90,7 @@ export function listProviders() {
 }
 
 export function timingSafeEqualBytes(a, b) {
-  if (!(a instanceof Uint8Array) || !(b instanceof Uint8Array)) {
-    return false;
-  }
+  if (!(a instanceof Uint8Array) || !(b instanceof Uint8Array)) return false;
   const len = Math.max(a.length, b.length);
   let diff = a.length ^ b.length;
   for (let i = 0; i < len; i++) {
@@ -92,31 +103,21 @@ export function timingSafeEqualBytes(a, b) {
 
 export function bytesToHex(bytes) {
   let out = '';
-  for (let i = 0; i < bytes.length; i++) {
-    out += bytes[i].toString(16).padStart(2, '0');
-  }
+  for (let i = 0; i < bytes.length; i++) out += bytes[i].toString(16).padStart(2, '0');
   return out;
 }
 
 export function hexToBytes(hex) {
-  if (typeof hex !== 'string' || hex.length === 0 || hex.length % 2 !== 0 || !/^[0-9a-fA-F]+$/.test(hex)) {
-    return null;
-  }
+  if (typeof hex !== 'string' || hex.length === 0 || hex.length % 2 !== 0 || !/^[0-9a-fA-F]+$/.test(hex)) return null;
   const out = new Uint8Array(hex.length / 2);
-  for (let i = 0; i < out.length; i++) {
-    out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
-  }
+  for (let i = 0; i < out.length; i++) out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
   return out;
 }
 
 export function bytesToBase64(bytes) {
-  if (typeof Buffer !== 'undefined') {
-    return Buffer.from(bytes).toString('base64');
-  }
+  if (typeof Buffer !== 'undefined') return Buffer.from(bytes).toString('base64');
   let bin = '';
-  for (let i = 0; i < bytes.length; i++) {
-    bin += String.fromCharCode(bytes[i]);
-  }
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
   return btoa(bin);
 }
 
@@ -125,16 +126,12 @@ export function base64ToBytes(b64) {
   try {
     if (typeof Buffer !== 'undefined') {
       const normalized = b64.replace(/\s+/g, '');
-      if (!/^[A-Za-z0-9+/]*={0,2}$/.test(normalized) || normalized.length % 4 !== 0) {
-        return null;
-      }
+      if (!/^[A-Za-z0-9+/]*={0,2}$/.test(normalized) || normalized.length % 4 !== 0) return null;
       return new Uint8Array(Buffer.from(normalized, 'base64'));
     }
     const bin = atob(b64);
     const out = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) {
-      out[i] = bin.charCodeAt(i);
-    }
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
     return out;
   } catch {
     return null;
@@ -145,39 +142,25 @@ export function normalizeHeaders(headers) {
   const out = {};
   if (!headers || typeof headers !== 'object') return out;
   for (const [k, v] of Object.entries(headers)) {
-    if (v !== undefined && v !== null) {
-      out[String(k).toLowerCase().trim()] = String(v).trim();
-    }
+    if (v !== undefined && v !== null) out[String(k).toLowerCase().trim()] = String(v).trim();
   }
   return out;
 }
 
 function getSecretBytes(providerId, secret) {
-  if (typeof secret !== 'string' || secret.length === 0) {
-    throw createError('MISSING_SECRET', 'Webhook signing secret is required.');
-  }
+  if (typeof secret !== 'string' || secret.length === 0) throw createError('MISSING_SECRET', 'Webhook signing secret is required.');
   const rawBytes = encoder.encode(secret);
-  if (rawBytes.length > MAX_SECRET_BYTES) {
-    throw createError('SECRET_TOO_LARGE', `Secret exceeds maximum length of ${MAX_SECRET_BYTES} bytes.`);
-  }
+  if (rawBytes.length > MAX_SECRET_BYTES) throw createError('SECRET_TOO_LARGE', `Secret exceeds maximum length of ${MAX_SECRET_BYTES} bytes.`);
   if (providerId === 'standard-webhooks' && secret.startsWith('whsec_')) {
     const decoded = base64ToBytes(secret.slice('whsec_'.length));
-    if (!decoded || decoded.length === 0) {
-      throw createError('INVALID_SECRET', 'Invalid base64 payload after whsec_ prefix.');
-    }
+    if (!decoded || decoded.length === 0) throw createError('INVALID_SECRET', 'Invalid base64 payload after whsec_ prefix.');
     return decoded;
   }
   return rawBytes;
 }
 
 async function hmacSha256(keyBytes, message) {
-  const cryptoKey = await globalThis.crypto.subtle.importKey(
-    'raw',
-    keyBytes,
-    { name: 'HMAC', hash: 'SHA-256' },
-    false,
-    ['sign']
-  );
+  const cryptoKey = await globalThis.crypto.subtle.importKey('raw', keyBytes, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
   const sigBuf = await globalThis.crypto.subtle.sign('HMAC', cryptoKey, encoder.encode(message));
   return new Uint8Array(sigBuf);
 }
@@ -199,35 +182,18 @@ function parseStrictUnixTimestamp(raw) {
 
 function checkBounds(providerId, payload) {
   const spec = PROVIDERS[providerId];
-  if (!spec) {
-    throw createError(
-      'UNSUPPORTED_PROVIDER',
-      `Unsupported provider "${providerId}". Supported: ${Object.keys(PROVIDERS).join(', ')}.`
-    );
-  }
-  if (typeof payload !== 'string') {
-    throw createError('INVALID_PAYLOAD', 'Payload must be a raw UTF-8 string.');
-  }
+  if (!spec) throw createError('UNSUPPORTED_PROVIDER', `Unsupported provider "${providerId}". Supported: ${Object.keys(PROVIDERS).join(', ')}.`);
+  if (typeof payload !== 'string') throw createError('INVALID_PAYLOAD', 'Payload must be a raw UTF-8 string.');
   const payloadBytes = encoder.encode(payload).length;
-  if (payloadBytes > MAX_PAYLOAD_BYTES) {
-    throw createError(
-      'PAYLOAD_TOO_LARGE',
-      `Payload is ${payloadBytes} bytes, exceeding limit of ${MAX_PAYLOAD_BYTES} bytes.`
-    );
-  }
+  if (payloadBytes > MAX_PAYLOAD_BYTES) throw createError('PAYLOAD_TOO_LARGE', `Payload is ${payloadBytes} bytes, exceeding limit of ${MAX_PAYLOAD_BYTES} bytes.`);
   return { spec, payloadBytes };
 }
 
 export async function signWebhook({ provider, payload, secret, timestamp, webhookId } = {}) {
   const { spec, payloadBytes } = checkBounds(provider, payload);
   const keyBytes = getSecretBytes(provider, secret);
-  const ts = timestamp !== undefined && timestamp !== null
-    ? parseStrictUnixTimestamp(timestamp)
-    : Math.floor(Date.now() / 1000);
-
-  if (spec.supportsReplayCheck && ts === null) {
-    throw createError('INVALID_TIMESTAMP', 'Timestamp must be a valid Unix epoch integer in seconds.');
-  }
+  const ts = timestamp !== undefined && timestamp !== null ? parseStrictUnixTimestamp(timestamp) : Math.floor(Date.now() / 1000);
+  if (spec.supportsReplayCheck && ts === null) throw createError('INVALID_TIMESTAMP', 'Timestamp must be a valid Unix epoch integer in seconds.');
 
   let signingInput;
   let headers;
@@ -235,99 +201,46 @@ export async function signWebhook({ provider, payload, secret, timestamp, webhoo
 
   if (provider === 'stripe') {
     signingInput = `${ts}.${payload}`;
-    const digest = await hmacSha256(keyBytes, signingInput);
-    signature = bytesToHex(digest);
-    headers = {
-      'Content-Type': 'application/json',
-      'Stripe-Signature': `t=${ts},v1=${signature}`,
-    };
+    signature = bytesToHex(await hmacSha256(keyBytes, signingInput));
+    headers = { 'Content-Type': 'application/json', 'Stripe-Signature': `t=${ts},v1=${signature}` };
   } else if (provider === 'github') {
     signingInput = payload;
-    const digest = await hmacSha256(keyBytes, signingInput);
-    signature = bytesToHex(digest);
-    headers = {
-      'Content-Type': 'application/json',
-      'X-Hub-Signature-256': `sha256=${signature}`,
-      'X-GitHub-Delivery': webhookId || `msg_${ts}_hooklab`,
-      'X-GitHub-Event': 'push',
-    };
+    signature = bytesToHex(await hmacSha256(keyBytes, signingInput));
+    headers = { 'Content-Type': 'application/json', 'X-Hub-Signature-256': `sha256=${signature}`, 'X-GitHub-Delivery': webhookId || `msg_${ts}_hooklab`, 'X-GitHub-Event': 'push' };
   } else if (provider === 'slack') {
     signingInput = `v0:${ts}:${payload}`;
-    const digest = await hmacSha256(keyBytes, signingInput);
-    signature = bytesToHex(digest);
-    headers = {
-      'Content-Type': 'application/json',
-      'X-Slack-Request-Timestamp': String(ts),
-      'X-Slack-Signature': `v0=${signature}`,
-    };
+    signature = bytesToHex(await hmacSha256(keyBytes, signingInput));
+    headers = { 'Content-Type': 'application/json', 'X-Slack-Request-Timestamp': String(ts), 'X-Slack-Signature': `v0=${signature}` };
   } else if (provider === 'linear') {
     signingInput = payload;
-    const digest = await hmacSha256(keyBytes, signingInput);
-    signature = bytesToHex(digest);
-    headers = {
-      'Content-Type': 'application/json',
-      'Linear-Signature': signature,
-      'Linear-Delivery': webhookId || `lin_${ts}_hooklab`,
-    };
+    signature = bytesToHex(await hmacSha256(keyBytes, signingInput));
+    headers = { 'Content-Type': 'application/json', 'Linear-Signature': signature, 'Linear-Delivery': webhookId || `lin_${ts}_hooklab` };
   } else if (provider === 'standard-webhooks') {
     const id = (webhookId && String(webhookId).trim()) || `msg_${ts}_hooklab`;
     signingInput = `${id}.${ts}.${payload}`;
-    const digest = await hmacSha256(keyBytes, signingInput);
-    signature = bytesToBase64(digest);
-    headers = {
-      'Content-Type': 'application/json',
-      'webhook-id': id,
-      'webhook-timestamp': String(ts),
-      'webhook-signature': `v1,${signature}`,
-    };
+    signature = bytesToBase64(await hmacSha256(keyBytes, signingInput));
+    headers = { 'Content-Type': 'application/json', 'webhook-id': id, 'webhook-timestamp': String(ts), 'webhook-signature': `v1,${signature}` };
+  } else if (provider === 'shopify') {
+    signingInput = payload;
+    signature = bytesToBase64(await hmacSha256(keyBytes, signingInput));
+    headers = { 'Content-Type': 'application/json', 'X-Shopify-Hmac-Sha256': signature, 'X-Shopify-Webhook-Id': webhookId || `shp_${ts}_hooklab`, 'X-Shopify-Topic': 'orders/create' };
   }
 
-  return {
-    provider,
-    algorithm: spec.algorithm,
-    encoding: spec.encoding,
-    timestamp: spec.supportsReplayCheck ? ts : null,
-    payloadBytes,
-    headers,
-    signature,
-  };
+  return { provider, algorithm: spec.algorithm, encoding: spec.encoding, timestamp: spec.supportsReplayCheck ? ts : null, payloadBytes, headers, signature };
 }
 
-export async function verifyWebhook({
-  provider,
-  payload,
-  secret,
-  headers,
-  nowSeconds,
-  toleranceSeconds = DEFAULT_TOLERANCE_SECONDS,
-} = {}) {
+export async function verifyWebhook({ provider, payload, secret, headers, nowSeconds, toleranceSeconds = DEFAULT_TOLERANCE_SECONDS } = {}) {
   const { spec, payloadBytes } = checkBounds(provider, payload);
   const keyBytes = getSecretBytes(provider, secret);
   const norm = normalizeHeaders(headers);
-  const now = nowSeconds !== undefined && nowSeconds !== null
-    ? Number(nowSeconds)
-    : Math.floor(Date.now() / 1000);
+  const now = nowSeconds !== undefined && nowSeconds !== null ? Number(nowSeconds) : Math.floor(Date.now() / 1000);
+  if (!Number.isFinite(now) || now <= 0) throw createError('INVALID_NOW_SECONDS', 'nowSeconds must be a finite positive Unix timestamp.');
   const tol = Number(toleranceSeconds);
-  if (!Number.isFinite(tol) || tol < 0) {
-    throw createError('INVALID_TOLERANCE', 'toleranceSeconds must be a non-negative number.');
-  }
+  if (!Number.isFinite(tol) || tol < 0) throw createError('INVALID_TOLERANCE', 'toleranceSeconds must be a non-negative number.');
 
-  const baseResult = {
-    valid: false,
-    provider,
-    algorithm: spec.algorithm,
-    payloadBytes,
-    timestamp: null,
-    skewSeconds: null,
-    matchedSignatureCount: 0,
-    errorCode: null,
-    reason: null,
-  };
-
+  const baseResult = { valid: false, provider, algorithm: spec.algorithm, payloadBytes, timestamp: null, skewSeconds: null, matchedSignatureCount: 0, errorCode: null, reason: null };
   const sigHeader = norm[spec.signatureHeader];
-  if (!sigHeader) {
-    return { ...baseResult, errorCode: 'MISSING_HEADER', reason: `Missing required header "${spec.signatureHeader}".` };
-  }
+  if (!sigHeader) return { ...baseResult, errorCode: 'MISSING_HEADER', reason: `Missing required header "${spec.signatureHeader}".` };
 
   let ts = null;
   let signingInput = '';
@@ -336,38 +249,34 @@ export async function verifyWebhook({
   if (provider === 'stripe') {
     const parts = sigHeader.split(',').map((p) => p.trim()).filter(Boolean);
     const v1Sigs = [];
+    let tCount = 0;
     for (const part of parts) {
       const eqIdx = part.indexOf('=');
       if (eqIdx <= 0) continue;
       const k = part.slice(0, eqIdx).trim();
       const v = part.slice(eqIdx + 1).trim();
-      if (k === 't' && ts === null) ts = parseStrictUnixTimestamp(v);
-      else if (k === 'v1') v1Sigs.push(v);
+      if (k === 't') {
+        tCount++;
+        if (tCount > 1) return { ...baseResult, errorCode: 'MALFORMED_SIGNATURE_HEADER', reason: 'Duplicate "t=" timestamp parameters detected in Stripe-Signature header.' };
+        ts = parseStrictUnixTimestamp(v);
+      } else if (k === 'v1') {
+        v1Sigs.push(v);
+        if (v1Sigs.length > MAX_SIGNATURE_CANDIDATES) return { ...baseResult, timestamp: ts, errorCode: 'TOO_MANY_SIGNATURES', reason: `Stripe-Signature exceeds maximum of ${MAX_SIGNATURE_CANDIDATES} v1 candidates.` };
+      }
     }
-    if (ts === null) {
-      return { ...baseResult, errorCode: 'INVALID_TIMESTAMP', reason: 'Missing or invalid "t=" Unix timestamp in Stripe-Signature header.' };
-    }
-    if (v1Sigs.length === 0) {
-      return { ...baseResult, timestamp: ts, errorCode: 'MALFORMED_SIGNATURE_HEADER', reason: 'No "v1=" signature entries found in Stripe-Signature header.' };
-    }
+    if (ts === null) return { ...baseResult, errorCode: 'INVALID_TIMESTAMP', reason: 'Missing or invalid "t=" Unix timestamp in Stripe-Signature header.' };
+    if (v1Sigs.length === 0) return { ...baseResult, timestamp: ts, errorCode: 'MALFORMED_SIGNATURE_HEADER', reason: 'No "v1=" signature entries found in Stripe-Signature header.' };
     signingInput = `${ts}.${payload}`;
     candidateBytesList = v1Sigs.map(hexToBytes).filter(Boolean);
   } else if (provider === 'github') {
-    if (!sigHeader.startsWith('sha256=')) {
-      return { ...baseResult, errorCode: 'MALFORMED_SIGNATURE_HEADER', reason: 'X-Hub-Signature-256 must start with "sha256=".' };
-    }
+    if (!sigHeader.startsWith('sha256=')) return { ...baseResult, errorCode: 'MALFORMED_SIGNATURE_HEADER', reason: 'X-Hub-Signature-256 must start with "sha256=".' };
     const decoded = hexToBytes(sigHeader.slice('sha256='.length));
     if (decoded) candidateBytesList = [decoded];
     signingInput = payload;
   } else if (provider === 'slack') {
-    const tsRaw = norm[spec.timestampHeader];
-    ts = parseStrictUnixTimestamp(tsRaw);
-    if (ts === null) {
-      return { ...baseResult, errorCode: 'INVALID_TIMESTAMP', reason: `Missing or invalid "${spec.timestampHeader}" Unix timestamp header.` };
-    }
-    if (!sigHeader.startsWith('v0=')) {
-      return { ...baseResult, timestamp: ts, errorCode: 'MALFORMED_SIGNATURE_HEADER', reason: 'X-Slack-Signature must start with "v0=".' };
-    }
+    ts = parseStrictUnixTimestamp(norm[spec.timestampHeader]);
+    if (ts === null) return { ...baseResult, errorCode: 'INVALID_TIMESTAMP', reason: `Missing or invalid "${spec.timestampHeader}" Unix timestamp header.` };
+    if (!sigHeader.startsWith('v0=')) return { ...baseResult, timestamp: ts, errorCode: 'MALFORMED_SIGNATURE_HEADER', reason: 'X-Slack-Signature must start with "v0=".' };
     const decoded = hexToBytes(sigHeader.slice('v0='.length));
     if (decoded) candidateBytesList = [decoded];
     signingInput = `v0:${ts}:${payload}`;
@@ -377,43 +286,34 @@ export async function verifyWebhook({
     signingInput = payload;
   } else if (provider === 'standard-webhooks') {
     const id = norm[spec.idHeader];
-    if (!id) {
-      return { ...baseResult, errorCode: 'MISSING_HEADER', reason: `Missing required header "${spec.idHeader}".` };
-    }
-    const tsRaw = norm[spec.timestampHeader];
-    ts = parseStrictUnixTimestamp(tsRaw);
-    if (ts === null) {
-      return { ...baseResult, errorCode: 'INVALID_TIMESTAMP', reason: `Missing or invalid "${spec.timestampHeader}" Unix timestamp header.` };
-    }
-    const entries = sigHeader.split(/\s+/).filter(Boolean);
-    for (const entry of entries) {
+    if (!id) return { ...baseResult, errorCode: 'MISSING_HEADER', reason: `Missing required header "${spec.idHeader}".` };
+    ts = parseStrictUnixTimestamp(norm[spec.timestampHeader]);
+    if (ts === null) return { ...baseResult, errorCode: 'INVALID_TIMESTAMP', reason: `Missing or invalid "${spec.timestampHeader}" Unix timestamp header.` };
+    for (const entry of sigHeader.split(/\s+/).filter(Boolean)) {
       if (entry.startsWith('v1,')) {
+        if (candidateBytesList.length >= MAX_SIGNATURE_CANDIDATES) return { ...baseResult, timestamp: ts, errorCode: 'TOO_MANY_SIGNATURES', reason: `webhook-signature exceeds maximum of ${MAX_SIGNATURE_CANDIDATES} v1 candidates.` };
         const decoded = base64ToBytes(entry.slice(3));
         if (decoded) candidateBytesList.push(decoded);
       }
     }
-    if (candidateBytesList.length === 0) {
-      return { ...baseResult, timestamp: ts, errorCode: 'MALFORMED_SIGNATURE_HEADER', reason: 'No valid "v1,<base64>" signature found in webhook-signature header.' };
-    }
+    if (candidateBytesList.length === 0) return { ...baseResult, timestamp: ts, errorCode: 'MALFORMED_SIGNATURE_HEADER', reason: 'No valid "v1,<base64>" signature found in webhook-signature header.' };
     signingInput = `${id}.${ts}.${payload}`;
+  } else if (provider === 'shopify') {
+    const decoded = base64ToBytes(sigHeader);
+    if (decoded) candidateBytesList = [decoded];
+    signingInput = payload;
   }
 
   let skewSeconds = null;
   if (spec.supportsReplayCheck && ts !== null) {
     skewSeconds = now - ts;
     if (tol > 0) {
-      if (skewSeconds > tol) {
-        return { ...baseResult, timestamp: ts, skewSeconds, errorCode: 'TIMESTAMP_EXPIRED', reason: `Webhook timestamp is ${skewSeconds}s old (tolerance: ${tol}s). Possible replay attack.` };
-      }
-      if (skewSeconds < -tol) {
-        return { ...baseResult, timestamp: ts, skewSeconds, errorCode: 'TIMESTAMP_FUTURE', reason: `Webhook timestamp is ${Math.abs(skewSeconds)}s in the future (tolerance: ${tol}s).` };
-      }
+      if (skewSeconds > tol) return { ...baseResult, timestamp: ts, skewSeconds, errorCode: 'TIMESTAMP_EXPIRED', reason: `Webhook timestamp is ${skewSeconds}s old (tolerance: ${tol}s). Possible replay attack.` };
+      if (skewSeconds < -tol) return { ...baseResult, timestamp: ts, skewSeconds, errorCode: 'TIMESTAMP_FUTURE', reason: `Webhook timestamp is ${Math.abs(skewSeconds)}s in the future (tolerance: ${tol}s).` };
     }
   }
 
-  if (candidateBytesList.length === 0) {
-    return { ...baseResult, timestamp: ts, skewSeconds, errorCode: 'MALFORMED_SIGNATURE_HEADER', reason: 'Signature value could not be decoded.' };
-  }
+  if (candidateBytesList.length === 0) return { ...baseResult, timestamp: ts, skewSeconds, errorCode: 'MALFORMED_SIGNATURE_HEADER', reason: 'Signature value could not be decoded.' };
 
   const expectedBytes = await hmacSha256(keyBytes, signingInput);
   let matched = 0;
@@ -421,15 +321,6 @@ export async function verifyWebhook({
     if (timingSafeEqualBytes(expectedBytes, candidate)) matched++;
   }
 
-  if (matched > 0) {
-    return { ...baseResult, valid: true, timestamp: ts, skewSeconds, matchedSignatureCount: matched };
-  }
-
-  return {
-    ...baseResult,
-    timestamp: ts,
-    skewSeconds,
-    errorCode: 'SIGNATURE_MISMATCH',
-    reason: 'HMAC-SHA256 digest did not match any provided signature. Check secret and exact raw body.',
-  };
+  if (matched > 0) return { ...baseResult, valid: true, timestamp: ts, skewSeconds, matchedSignatureCount: matched };
+  return { ...baseResult, timestamp: ts, skewSeconds, errorCode: 'SIGNATURE_MISMATCH', reason: 'HMAC-SHA256 digest did not match any provided signature. Check secret and exact raw body.' };
 }
