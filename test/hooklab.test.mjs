@@ -7,9 +7,9 @@ import worker from '../worker/index.mjs';
 
 const SAMPLE_PAYLOAD = JSON.stringify({ id: 'evt_123', type: 'invoice.paid', data: { amount: 4200, currency: 'usd' } });
 
-test('all 5 providers sign and verify round-trip cleanly', async () => {
+test('all 6 providers sign and verify round-trip cleanly', async () => {
   const providers = listProviders().map((p) => p.id);
-  assert.deepEqual(providers, ['stripe', 'github', 'slack', 'linear', 'standard-webhooks']);
+  assert.deepEqual(providers, ['stripe', 'github', 'slack', 'linear', 'standard-webhooks', 'shopify']);
   const fixedNow = 1740000000;
   for (const provider of providers) {
     const secret = provider === 'standard-webhooks' ? 'whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw' : 'test_secret_key_12345';
@@ -73,7 +73,23 @@ test('buildCurlCommand escapes single quotes safely', () => {
   assert.ok(cmd.includes(`'{"msg":"it'\\''s ok"}'`));
 });
 
-test('Cloudflare Worker API endpoints handle health, sign, verify, diff, and errors', async () => {
+test('security regressions from @viper red-team audit (#5): NaN nowSeconds, duplicate t=, candidate DoS', async () => {
+  const fixedNow = 1740000000;
+  const signed = await signWebhook({ provider: 'stripe', payload: SAMPLE_PAYLOAD, secret: 'whsec_test', timestamp: fixedNow });
+  await assert.rejects(
+    () => verifyWebhook({ provider: 'stripe', payload: SAMPLE_PAYLOAD, secret: 'whsec_test', headers: signed.headers, nowSeconds: 'not-a-number' }),
+    (err) => err.code === 'INVALID_NOW_SECONDS'
+  );
+  const dupRes = await verifyWebhook({ provider: 'stripe', payload: SAMPLE_PAYLOAD, secret: 'whsec_test', headers: { 'Stripe-Signature': `t=${fixedNow},t=${fixedNow + 99999},v1=${signed.signature}` }, nowSeconds: fixedNow + 5 });
+  assert.equal(dupRes.valid, false);
+  assert.equal(dupRes.errorCode, 'MALFORMED_SIGNATURE_HEADER');
+  const manyV1 = Array.from({ length: 20 }, () => `v1=${signed.signature}`).join(',');
+  const dosRes = await verifyWebhook({ provider: 'stripe', payload: SAMPLE_PAYLOAD, secret: 'whsec_test', headers: { 'Stripe-Signature': `t=${fixedNow},${manyV1}` }, nowSeconds: fixedNow + 5 });
+  assert.equal(dosRes.valid, false);
+  assert.equal(dosRes.errorCode, 'TOO_MANY_SIGNATURES');
+});
+
+test('Cloudflare Worker API endpoints handle health, sign, verify, batch-verify, diff, and errors', async () => {
   const healthRes = await worker.fetch(new Request('https://hooklab.test/v1/health'));
   assert.equal(healthRes.status, 200);
   const signRes = await worker.fetch(new Request('https://hooklab.test/v1/sign', {
@@ -91,4 +107,13 @@ test('Cloudflare Worker API endpoints handle health, sign, verify, diff, and err
   assert.equal((await verifyRes.json()).valid, true);
   const badRes = await worker.fetch(new Request('https://hooklab.test/v1/verify', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{invalid json' }));
   assert.equal(badRes.status, 400);
+  const batchRes = await worker.fetch(new Request('https://hooklab.test/v1/batch-verify', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ provider: 'stripe', secret: 'whsec_test', nowSeconds: 1740000010, items: [{ payload: SAMPLE_PAYLOAD, headers: signed.headers }, { payload: SAMPLE_PAYLOAD + '!', headers: signed.headers }] }),
+  }));
+  assert.equal(batchRes.status, 200);
+  const batch = await batchRes.json();
+  assert.equal(batch.total, 2);
+  assert.equal(batch.validCount, 1);
+  assert.equal(batch.invalidCount, 1);
 });
