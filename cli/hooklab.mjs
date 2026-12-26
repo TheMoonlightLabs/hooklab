@@ -18,38 +18,24 @@ Usage:
 
 Providers:
   stripe, github, slack, linear, standard-webhooks
-
-Exit codes:
-  0  Success / valid signature / compatible diff
-  1  Verification failed / breaking changes detected
-  2  Invalid arguments or runtime error
 `;
 
 function parseArgs(argv) {
   const args = { _: [], headers: {} };
   for (let i = 0; i < argv.length; i++) {
     const token = argv[i];
-    if (token === '-h' || token === '--help') {
-      args.help = true;
-    } else if (token === '--json') {
-      args.json = true;
-    } else if (token === '--curl') {
-      args.curl = true;
-    } else if (token === '--header' || token === '-H') {
+    if (token === '-h' || token === '--help') args.help = true;
+    else if (token === '--json') args.json = true;
+    else if (token === '--curl') args.curl = true;
+    else if (token === '--header' || token === '-H') {
       const val = argv[++i];
-      if (!val || !val.includes(':')) {
-        throw new Error('Header must be formatted as "Name: Value".');
-      }
+      if (!val || !val.includes(':')) throw new Error('Header must be formatted as "Name: Value".');
       const idx = val.indexOf(':');
-      const k = val.slice(0, idx).trim();
-      const v = val.slice(idx + 1).trim();
-      args.headers[k] = v;
+      args.headers[val.slice(0, idx).trim()] = val.slice(idx + 1).trim();
     } else if (token.startsWith('--')) {
       const key = token.slice(2);
       const val = argv[++i];
-      if (val === undefined) {
-        throw new Error(`Missing value for --${key}`);
-      }
+      if (val === undefined) throw new Error(`Missing value for --${key}`);
       args[key] = val;
     } else {
       args._.push(token);
@@ -59,21 +45,15 @@ function parseArgs(argv) {
 }
 
 function loadPayload(args) {
-  if (args['payload-file']) {
-    return readFileSync(args['payload-file'], 'utf8');
-  }
-  if (args.payload !== undefined) {
-    return args.payload;
-  }
+  if (args['payload-file']) return readFileSync(args['payload-file'], 'utf8');
+  if (args.payload !== undefined) return args.payload;
   throw new Error('Provide either --payload <string> or --payload-file <path>.');
 }
 
 function loadJsonOrFile(value) {
   if (!value) throw new Error('Missing JSON string or file path.');
   const trimmed = value.trim();
-  if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
-    return trimmed;
-  }
+  if (trimmed.startsWith('{') || trimmed.startsWith('[')) return trimmed;
   return readFileSync(value, 'utf8');
 }
 
@@ -88,13 +68,8 @@ async function main() {
 
   if (cmd === 'providers') {
     const providers = listProviders();
-    if (args.json) {
-      console.log(JSON.stringify({ providers }, null, 2));
-    } else {
-      for (const p of providers) {
-        console.log(`${p.id.padEnd(18)} ${p.algorithm} (${p.encoding})  ${p.description}`);
-      }
-    }
+    if (args.json) console.log(JSON.stringify({ providers }, null, 2));
+    else for (const p of providers) console.log(`${p.id.padEnd(18)} ${p.algorithm} (${p.encoding})  ${p.description}`);
     process.exit(0);
   }
 
@@ -112,18 +87,14 @@ async function main() {
       headers: result.headers,
       payload,
     });
-    if (args.json) {
-      console.log(JSON.stringify({ ...result, curl }, null, 2));
-    } else if (args.curl) {
-      console.log(curl);
-    } else {
+    if (args.json) console.log(JSON.stringify({ ...result, curl }, null, 2));
+    else if (args.curl) console.log(curl);
+    else {
       console.log(`Provider:  ${result.provider}`);
       console.log(`Signature: ${result.signature}`);
       if (result.timestamp) console.log(`Timestamp: ${result.timestamp}`);
       console.log('Headers:');
-      for (const [k, v] of Object.entries(result.headers)) {
-        console.log(`  ${k}: ${v}`);
-      }
+      for (const [k, v] of Object.entries(result.headers)) console.log(`  ${k}: ${v}`);
     }
     process.exit(0);
   }
@@ -138,13 +109,9 @@ async function main() {
       toleranceSeconds: args.tolerance !== undefined ? Number(args.tolerance) : undefined,
       nowSeconds: args.now !== undefined ? Number(args.now) : undefined,
     });
-    if (args.json) {
-      console.log(JSON.stringify(result, null, 2));
-    } else if (result.valid) {
-      console.log(`VALID (${result.provider}, matched=${result.matchedSignatureCount}${result.skewSeconds !== null ? `, skew=${result.skewSeconds}s` : ''})`);
-    } else {
-      console.error(`INVALID [${result.errorCode}]: ${result.reason}`);
-    }
+    if (args.json) console.log(JSON.stringify(result, null, 2));
+    else if (result.valid) console.log(`VALID (${result.provider}, matched=${result.matchedSignatureCount}${result.skewSeconds !== null ? `, skew=${result.skewSeconds}s` : ''})`);
+    else console.error(`INVALID [${result.errorCode}]: ${result.reason}`);
     process.exit(result.valid ? 0 : 1);
   }
 
@@ -152,14 +119,10 @@ async function main() {
     const before = loadJsonOrFile(args.before);
     const after = loadJsonOrFile(args.after);
     const result = diffPayloads(before, after);
-    if (args.json) {
-      console.log(JSON.stringify(result, null, 2));
-    } else {
+    if (args.json) console.log(JSON.stringify(result, null, 2));
+    else {
       console.log(`Compatible: ${result.compatible ? 'YES' : 'NO'} (${result.breakingCount} breaking, ${result.nonBreakingCount} non-breaking)`);
-      for (const c of result.changes) {
-        const tag = c.breaking ? '[BREAKING]' : '[info]    ';
-        console.log(`  ${tag} ${c.kind.padEnd(14)} ${c.path}`);
-      }
+      for (const c of result.changes) console.log(`  ${c.breaking ? '[BREAKING]' : '[info]    '} ${c.kind.padEnd(14)} ${c.path}`);
     }
     process.exit(result.compatible ? 0 : 1);
   }
