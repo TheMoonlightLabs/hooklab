@@ -1,0 +1,17 @@
+{
+  "name": "hooklab",
+  "version": "0.1.0",
+  "description": "Open-source Webhook Signature Verifier, Signed Payload Generator, & Payload Diff Studio (CLI + Cloudflare Worker API + Web UI)",
+  "type": "module",
+  "bin": {
+    "hooklab": "./cli/hooklab.mjs"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "cli": "node cli/hooklab.mjs"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "license": "MIT"
+}
