@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>HookLab — Webhook Signature Verifier, Signer &amp; Diff Studio</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo">⚡</span>
+      <div>
+        <h1>HookLab</h1>
+        <p class="subtitle">Webhook Signature Verifier, Signed Payload Generator &amp; Diff Studio</p>
+      </div>
+    </div>
+    <div class="presets">
+      <button id="preset-stripe" class="btn btn-ghost" type="button">Load Stripe Preset</button>
+      <button id="preset-github" class="btn btn-ghost" type="button">Load GitHub Preset</button>
+      <button id="preset-tampered" class="btn btn-ghost" type="button">Load Tampered</button>
+    </div>
+  </header>
+
+  <nav class="tabs" role="tablist">
+    <button class="tab active" data-tab="verify" role="tab" aria-selected="true">1. Verify Signature</button>
+    <button class="tab" data-tab="sign" role="tab" aria-selected="false">2. Sign &amp; Generate</button>
+    <button class="tab" data-tab="diff" role="tab" aria-selected="false">3. Payload Diff</button>
+  </nav>
+
+  <main class="container">
+    <!-- VERIFY TAB -->
+    <section id="tab-verify" class="panel active">
+      <div class="grid-2">
+        <div class="card">
+          <h2>Inputs</h2>
+          <label class="field">
+            <span>Provider Format</span>
+            <select id="verify-provider">
+              <option value="stripe">Stripe (t=timestamp,v1=hmac_hex)</option>
+              <option value="github">GitHub (sha256=hmac_hex)</option>
+              <option value="raw-hex">Raw HMAC-SHA256 (hex)</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Webhook Secret</span>
+            <input id="verify-secret" type="text" placeholder="whsec_..." autocomplete="off" />
+          </label>
+          <label class="field">
+            <span>Signature Header</span>
+            <input id="verify-header" type="text" placeholder="t=1700000000,v1=..." autocomplete="off" />
+          </label>
+          <label class="field" id="verify-tolerance-wrap">
+            <span>Replay Tolerance (seconds, 0 = skip)</span>
+            <input id="verify-tolerance" type="number" min="0" max="86400" value="300" />
+          </label>
+          <label class="field">
+            <span>Raw Request Body</span>
+            <textarea id="verify-payload" rows="8" placeholder='{"id":"evt_123","type":"invoice.paid"}'></textarea>
+          </label>
+          <button id="btn-verify" class="btn btn-primary" type="button">Verify Signature</button>
+        </div>
+
+        <div class="card">
+          <h2>Verification Result</h2>
+          <div id="verify-result" class="result-box neutral">
+            Enter a secret, signature header, and raw body, then click <strong>Verify Signature</strong>.
+          </div>
+          <div id="verify-details" class="details-list"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SIGN TAB -->
+    <section id="tab-sign" class="panel">
+      <div class="grid-2">
+        <div class="card">
+          <h2>Generate Signed Webhook</h2>
+          <label class="field">
+            <span>Provider Format</span>
+            <select id="sign-provider">
+              <option value="stripe">Stripe (t=...,v1=...)</option>
+              <option value="github">GitHub (sha256=...)</option>
+              <option value="raw-hex">Raw HMAC-SHA256 (hex)</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Webhook Secret</span>
+            <input id="sign-secret" type="text" value="whsec_hooklab_demo_secret_2025" autocomplete="off" />
+          </label>
+          <label class="field">
+            <span>Target URL (for curl)</span>
+            <input id="sign-url" type="url" value="https://example.com/webhooks" />
+          </label>
+          <label class="field">
+            <span>JSON Payload</span>
+            <textarea id="sign-payload" rows="8">{"id":"evt_hooklab_001","type":"checkout.session.completed","data":{"amount":4200,"currency":"usd"}}</textarea>
+          </label>
+          <button id="btn-sign" class="btn btn-primary" type="button">Sign Payload</button>
+        </div>
+
+        <div class="card">
+          <h2>Generated Header &amp; cURL</h2>
+          <div class="field">
+            <span>Signature Header</span>
+            <div class="copy-row">
+              <input id="sign-output-header" type="text" readonly placeholder="Click Sign Payload..." />
+              <button class="btn btn-ghost copy-btn" data-copy="sign-output-header" type="button">Copy</button>
+            </div>
+          </div>
+          <div class="field">
+            <span>Ready-to-run cURL</span>
+            <textarea id="sign-output-curl" rows="6" readonly placeholder="Click Sign Payload..."></textarea>
+            <button class="btn btn-ghost copy-btn" data-copy="sign-output-curl" type="button">Copy cURL</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- DIFF TAB -->
+    <section id="tab-diff" class="panel">
+      <div class="grid-2">
+        <div class="card">
+          <h2>Baseline JSON</h2>
+          <textarea id="diff-left" rows="10">{"id":"evt_1","type":"invoice.paid","amount":4200,"currency":"usd"}</textarea>
+        </div>
+        <div class="card">
+          <h2>Candidate JSON</h2>
+          <textarea id="diff-right" rows="10">{"id":"evt_1","type":"invoice.paid","amount":"4200","status":"settled"}</textarea>
+        </div>
+      </div>
+      <div class="diff-actions">
+        <button id="btn-diff" class="btn btn-primary" type="button">Compare Payloads</button>
+      </div>
+      <div class="card">
+        <h2>Diff Output</h2>
+        <div id="diff-output" class="result-box neutral">Click <strong>Compare Payloads</strong> to inspect added, removed, and type-changed fields.</div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <span>HookLab — Client-side WebCrypto (zero-leak, nothing leaves your browser)</span>
+    <a href="https://github.com/TheMoonlightLabs/hooklab" target="_blank" rel="noopener">GitHub Repo</a>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>
